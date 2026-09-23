@@ -493,7 +493,29 @@ function Dashboard({ token }) {
               {!loadingClientes && !errorClientes && clientes.length===0 && <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-2xl p-6 text-center text-sm text-[var(--text-secondary)]" style={{boxShadow:'var(--shadow-card)'}}>{busqueda ? 'Sin resultados para la búsqueda' : 'No hay clientes registrados'}</div>}
             </div>
             {!loadingClientes && !errorClientes && clientes.length>0 && (
-              <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-card)] overflow-hidden" style={{boxShadow:'var(--shadow-card)'}}>
+              <>
+              <div className="md:hidden space-y-3">
+                {clientes.map(c=>(
+                  <div key={c.id} className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-card)] p-4" style={{boxShadow:'var(--shadow-card)'}}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--text-primary)] truncate">{c.nombre}</p>
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">{c.telefono}</p>
+                      </div>
+                      <div className="flex flex-col items-end gap-2 shrink-0">
+                        <span className="bg-[var(--bg-app)] border border-[var(--border-card)] px-2.5 py-1 rounded-full text-[10px] font-bold text-[var(--text-secondary)]">{c.visitas} visitas</span>
+                        <span className="text-sm font-semibold text-[#9c743b]"><span className="text-[var(--text-secondary)]">S/ </span>{c.totalGastado}</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-3 border-t border-[var(--border-card)] space-y-1 text-xs text-[var(--text-secondary)]">
+                      {c.correo && <p className="truncate">Correo: {c.correo}</p>}
+                      <p className="truncate">Último servicio: {c.ultimoServicio || '—'}</p>
+                    </div>
+                    <button onClick={()=>abrirEditarCliente(c)} className="mt-3 w-full text-xs font-bold px-3 py-2 rounded-xl border border-[#b88a47] text-[#9c743b] hover:bg-[#b88a47] hover:text-white transition">Editar</button>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block bg-[var(--bg-card)] rounded-2xl border border-[var(--border-card)] overflow-hidden" style={{boxShadow:'var(--shadow-card)'}}>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
@@ -523,6 +545,7 @@ function Dashboard({ token }) {
                   </table>
                 </div>
               </div>
+              </>
             )}
             {!loadingClientes && !errorClientes && totalPaginas>1 && (() => {
               const paginas = []
