@@ -1,22 +1,9 @@
 
 import { useState, useEffect, useRef } from 'react'
 import logo from './assets/logo.jpg'
+import Disponibilidad from './components/Disponibilidad'
+import { MESES, DIAS_SEMANA, formatearFecha, formatearHora, fechaKey, construirCeldasMes } from './utils/fechas'
 
-const formatearFecha = (iso) => {
-  if (!iso) return ''
-  const f = new Date(iso)
-  if (isNaN(f)) return String(iso).slice(0,10)
-  return `${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}-${String(f.getDate()).padStart(2,'0')}`
-}
-const formatearHora = (h) => {
-  if (!h) return ''
-  if (/AM|PM/i.test(h)) return h
-  const [hh, mm] = String(h).split(':').map(Number)
-  if (isNaN(hh)) return h
-  const meridiano = hh >= 12 ? 'PM' : 'AM'
-  const hora12 = hh % 12 === 0 ? 12 : hh % 12
-  return `${hora12}:${String(mm).padStart(2,'0')} ${meridiano}`
-}
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const normalizarReserva = (r) => ({ ...r, horario24: r.horario, fecha: formatearFecha(r.fecha), horario: formatearHora(r.horario), fotoPago: r.fotoPago || r.fotoPagoUrl || (r.foto_pago_path ? API_URL + r.foto_pago_path : null) })
 const normalizarCliente = (c) => ({ ...c, ultimoServicio: c.ultimo_servicio || c.ultimoServicio, totalGastado: c.total_gastado || c.totalGastado })
@@ -79,6 +66,7 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
   const [month, setMonth] = useState(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1) })
   const [detalle, setDetalle] = useState(null)
   const [citas, setCitas] = useState([])
+  const [bloqueos, setBloqueos] = useState([])
   const [loadingCitas, setLoadingCitas] = useState(true)
   const [errorCitas, setErrorCitas] = useState('')
   const [msgCliente, setMsgCliente] = useState('')
@@ -117,17 +105,7 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
   }
   const y = month.getFullYear()
   const m = month.getMonth()
-  const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
-  const diasSemana = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom']
-  const fechaKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
-  const offset = (new Date(y, m, 1).getDay() + 6) % 7
-  const daysInMonth = new Date(y, m+1, 0).getDate()
-  const prevDays = new Date(y, m, 0).getDate()
-  const celdas = []
-  for (let i = 0; i < offset; i++) celdas.push({ d: prevDays - offset + 1 + i, other: true, yy: (m===0 ? y-1 : y), mm: (m+11)%12 })
-  for (let d = 1; d <= daysInMonth; d++) celdas.push({ d, other: false, yy: y, mm: m })
-  const pad = (7 - (celdas.length % 7)) % 7
-  for (let d = 1; d <= pad; d++) celdas.push({ d, other: true, yy: (m===11 ? y+1 : y), mm: (m+1)%12 })
+  const celdas = construirCeldasMes(y, m)
   const hoyKey = fechaKey(new Date())
   useEffect(() => {
     let activo = true
@@ -135,13 +113,18 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
     setErrorCitas('')
     const tokenFinal = token || localStorage.getItem('token') || ''
     const mesKey = `${y}-${String(m+1).padStart(2,'0')}`
-    fetch(`${API_URL}/api/reservas/calendario?mes=${mesKey}`, { headers: { Authorization: `Bearer ${tokenFinal}` } })
-      .then(async res => {
-        const data = await res.json().catch(()=>null)
+    Promise.all([
+      fetch(`${API_URL}/api/reservas/calendario?mes=${mesKey}`, { headers: { Authorization: `Bearer ${tokenFinal}` } }).then(async res => ({ ok: res.ok, data: await res.json().catch(()=>null) })),
+      fetch(`${API_URL}/api/bloqueos?mes=${mesKey}`).then(async res => ({ ok: res.ok, data: await res.json().catch(()=>null) })).catch(()=>({ ok: false, data: null }))
+    ])
+      .then(([resCitas, resBloqueos]) => {
         if (!activo) return
-        if (!res.ok) { setErrorCitas('No se pudieron cargar las citas'); return }
-        const arr = Array.isArray(data) ? data : (data?.citas || data?.reservas || [])
+        if (!resCitas.ok) { setErrorCitas('No se pudieron cargar las citas'); return }
+        const arr = Array.isArray(resCitas.data) ? resCitas.data : (resCitas.data?.citas || resCitas.data?.reservas || [])
         setCitas(arr.map(normalizarReserva))
+        if (resBloqueos.ok && Array.isArray(resBloqueos.data)) {
+          setBloqueos(resBloqueos.data)
+        }
       })
       .catch(()=>{ if (activo) setErrorCitas('No se pudieron cargar las citas') })
       .finally(()=>{ if (activo) setLoadingCitas(false) })
@@ -157,7 +140,7 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
         <div><h2 className="text-[32px] font-bold text-[var(--text-primary)] tracking-tight">Calendario</h2><p className="text-sm text-[var(--text-secondary)] mt-1">Citas completadas y confirmadas por día</p></div>
         <div className="flex items-center gap-2">
           <button onClick={()=>cambiaMes(-1)} className="w-9 h-9 rounded-full bg-[var(--bg-card)] border border-[var(--border-card)] text-[var(--text-primary)] font-bold hover:border-[#b88a47]" style={{boxShadow:'var(--shadow-card)'}}>←</button>
-          <span className="min-w-[150px] text-center text-sm font-bold text-[var(--text-primary)]">{meses[m]} {y}</span>
+          <span className="min-w-[150px] text-center text-sm font-bold text-[var(--text-primary)]">{MESES[m]} {y}</span>
           <button onClick={()=>cambiaMes(1)} className="w-9 h-9 rounded-full bg-[var(--bg-card)] border border-[var(--border-card)] text-[var(--text-primary)] font-bold hover:border-[#b88a47]" style={{boxShadow:'var(--shadow-card)'}}>→</button>
           <button onClick={()=>{ setDetalle(null); const n = new Date(); setMonth(new Date(n.getFullYear(), n.getMonth(), 1)) }} className="ml-2 rounded-full bg-[#3f3322] hover:bg-[#2e2518] text-white text-xs font-bold px-4 py-2 transition">Hoy</button>
         </div>
@@ -166,10 +149,10 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
         <div className="flex items-center gap-2 mb-3">
           {loadingCitas && <span className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-app)] border border-[var(--border-card)] rounded-full px-3 py-1">Cargando citas...</span>}
           {!loadingCitas && errorCitas && <span className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-full px-3 py-1">{errorCitas}</span>}
-          {!loadingCitas && !errorCitas && <span className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-app)] border border-[var(--border-card)] rounded-full px-3 py-1">{todas.length} cita(s) en {meses[m]}</span>}
+          {!loadingCitas && !errorCitas && <span className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-app)] border border-[var(--border-card)] rounded-full px-3 py-1">{todas.length} cita(s) en {MESES[m]}</span>}
         </div>
         <div className="grid grid-cols-7 gap-1.5 mb-1.5">
-          {diasSemana.map((d,i)=>(
+          {DIAS_SEMANA.map((d,i)=>(
             <div key={i} className="text-center text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)] py-2">{d}</div>
           ))}
         </div>
@@ -177,18 +160,29 @@ function Calendario({ token, completadas, refresh, onEliminarReserva, eliminando
           {celdas.map((c,i)=>{
             const key = fechaKey(new Date(c.yy, c.mm, c.d))
             const diaCitas = todas.filter(r => r.fecha === key)
+            const diaBloqueos = bloqueos.filter(b => b.fecha === key)
+            const diaCompletoBloq = diaBloqueos.some(b => b.dia_completo || b.hora === null)
+            const horasBloq = diaBloqueos.filter(b => !b.dia_completo && b.hora)
             const hoy = key === hoyKey
             return (
-              <div key={i} className={`min-h-[88px] md:min-h-[110px] rounded-xl border p-1.5 md:p-2 flex flex-col ${c.other ? 'bg-[var(--bg-app)] border-transparent' : (hoy ? 'border-[#b88a47] bg-[#fffdf8]' : 'border-[var(--border-card)] bg-[var(--bg-card)]')}`}>
-                <span className={`text-[11px] md:text-xs font-bold ${c.other ? 'text-[var(--text-secondary)]/50' : hoy ? 'text-[#9c743b]' : 'text-[var(--text-primary)]'}`}>{c.d}</span>
+              <div key={i} className={`min-h-[88px] md:min-h-[110px] rounded-xl border p-1.5 md:p-2 flex flex-col ${c.other ? 'bg-[var(--bg-app)] border-transparent' : diaCompletoBloq ? 'bg-red-50/70 border-red-200' : (hoy ? 'border-[#b88a47] bg-[#fffdf8]' : 'border-[var(--border-card)] bg-[var(--bg-card)]')}`}>
+                <div className="flex items-center justify-between gap-1">
+                  <span className={`text-[11px] md:text-xs font-bold ${c.other ? 'text-[var(--text-secondary)]/50' : diaCompletoBloq ? 'text-red-700' : hoy ? 'text-[#9c743b]' : 'text-[var(--text-primary)]'}`}>{c.d}</span>
+                  {!c.other && diaCompletoBloq && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white truncate">Bloqueado</span>}
+                </div>
                 <div className="mt-1 space-y-1 overflow-hidden">
+                  {!c.other && !diaCompletoBloq && horasBloq.map(b=>(
+                    <div key={b.id} className="truncate rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900">
+                      {formatearHora(b.hora)} bloq.
+                    </div>
+                  ))}
                   {!c.other && diaCitas.map(cita=>(
                     <button key={cita.id} onClick={()=>setDetalle(cita)} className="w-full text-left truncate rounded-md bg-[#DCFCE7] px-1.5 py-1 text-[9px] md:text-[10px] font-semibold text-[#166534] hover:bg-[#BBF7D0] transition">
                       <span className="block truncate">{cita.nombre}</span>
                       <span className="opacity-75">{cita.horario}</span>
                     </button>
                   ))}
-                  {!c.other && !loadingCitas && diaCitas.length===0 && <p className="text-[9px] text-[var(--text-secondary)]/60 hidden md:block">Sin citas</p>}
+                  {!c.other && !loadingCitas && diaCitas.length===0 && diaBloqueos.length===0 && <p className="text-[9px] text-[var(--text-secondary)]/60 hidden md:block">Sin citas</p>}
                 </div>
               </div>
             )
@@ -249,6 +243,7 @@ function Dashboard({ token }) {
   const [totalPaginas, setTotalPaginas] = useState(1)
   const [totalClientes, setTotalClientes] = useState(0)
   const [refreshCalendario, setRefreshCalendario] = useState(0)
+  const [refreshBloqueos, setRefreshBloqueos] = useState(0)
   const [editFecha, setEditFecha] = useState('')
   const [editHorario, setEditHorario] = useState('')
   const [confirmando, setConfirmando] = useState(false)
@@ -323,6 +318,10 @@ function Dashboard({ token }) {
             }
           }
           if (msg.type === 'cliente_agregado' || msg.type === 'cliente_actualizado') cargarClientes(paginaRef.current, busquedaRef.current)
+          if (msg.type === 'bloqueo_actualizado') {
+            setRefreshBloqueos(k=>k+1)
+            setRefreshCalendario(k=>k+1)
+          }
         } catch (err) {}
       }
       ws.onclose = () => { if (!cerrado) timer = setTimeout(conectar, 3000) }
@@ -372,9 +371,13 @@ function Dashboard({ token }) {
       if (!mismaCita) {
         const resDisponible = await fetch(`${API_URL}/api/reservas/horarios/${fecha}`, { headers: { Authorization: `Bearer ${tokenFinal}` } })
         const dataDisponible = await resDisponible.json().catch(()=>null)
+        if (resDisponible.ok && dataDisponible?.bloqueado) {
+          showToast(dataDisponible?.motivo ? `Día bloqueado: ${dataDisponible.motivo}` : 'Ese día está bloqueado, elige otra fecha')
+          return
+        }
         if (resDisponible.ok && Array.isArray(dataDisponible?.ocupados)) {
           const ocupados = dataDisponible.ocupados.map(String)
-          if (ocupados.includes(horario)) { showToast('El horario ya está ocupado, elige otro'); return }
+          if (ocupados.includes(horario)) { showToast('El horario ya está ocupado o bloqueado, elige otro'); return }
         }
       }
       const res = await fetch(`${API_URL}/api/reservas/${id}`, {
@@ -382,7 +385,11 @@ function Dashboard({ token }) {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenFinal}` },
         body: JSON.stringify({ estado: 'completada', fecha, horario })
       })
-      if (!res.ok) throw new Error()
+      const data = await res.json().catch(()=>null)
+      if (!res.ok) {
+        showToast(data?.error || 'No se pudo confirmar la reserva')
+        return
+      }
       setReservas(prev => prev.map(r => r.id===id ? {...r, estado:'completada', fecha, horario: formatearHora(horario), horario24: horario} : r))
       if (reserva && !completadas.find(c=>c.id===id)) setCompletadas(prev => [...prev, { ...reserva, estado: 'completada', fecha, horario: formatearHora(horario), horario24: horario }])
       showToast('Reserva confirmada ✓')
@@ -424,6 +431,7 @@ function Dashboard({ token }) {
           </button>
           <button onClick={()=>setView('clientes')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition ${view==='clientes' ? 'bg-[#3f3322] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-app)]'}`}>Clientes</button>
           <button onClick={()=>setView('calendario')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition ${view==='calendario' ? 'bg-[#3f3322] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-app)]'}`}>Calendario</button>
+          <button onClick={()=>setView('disponibilidad')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition ${view==='disponibilidad' ? 'bg-[#3f3322] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-app)]'}`}>Disponibilidad</button>
         </nav>
         <div className="mt-auto">
           <button onClick={()=>window.location.reload()} className="mt-4 w-full text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">Cerrar sesión</button>
@@ -431,12 +439,13 @@ function Dashboard({ token }) {
       </aside>
 
       <main className="flex-1 md:ml-[280px]">
-        <div className="md:hidden bg-[var(--bg-card)] border-b border-[var(--border-card)] px-4 py-3 flex items-center justify-between sticky top-0 z-20">
-          <img src={logo} alt="logo" className="h-10 mix-blend-multiply" />
-          <div className="flex gap-2">
-            <button onClick={()=>setView('reservas')} className={`px-3 py-2 rounded-lg text-xs font-bold ${view==='reservas'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Reservas</button>
-            <button onClick={()=>setView('clientes')} className={`px-3 py-2 rounded-lg text-xs font-bold ${view==='clientes'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Clientes</button>
-            <button onClick={()=>setView('calendario')} className={`px-3 py-2 rounded-lg text-xs font-bold ${view==='calendario'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Calendario</button>
+        <div className="md:hidden bg-[var(--bg-card)] border-b border-[var(--border-card)] px-4 py-3 flex items-center justify-between gap-2 sticky top-0 z-20">
+          <img src={logo} alt="logo" className="h-10 shrink-0 mix-blend-multiply" />
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <button onClick={()=>setView('reservas')} className={`px-2.5 py-2 rounded-lg text-xs font-bold ${view==='reservas'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Reservas</button>
+            <button onClick={()=>setView('clientes')} className={`px-2.5 py-2 rounded-lg text-xs font-bold ${view==='clientes'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Clientes</button>
+            <button onClick={()=>setView('calendario')} className={`px-2.5 py-2 rounded-lg text-xs font-bold ${view==='calendario'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Calendario</button>
+            <button onClick={()=>setView('disponibilidad')} className={`px-2.5 py-2 rounded-lg text-xs font-bold ${view==='disponibilidad'?'bg-[#3f3322] text-white':'bg-[var(--bg-app)] text-[var(--text-secondary)]'}`}>Disponibilidad</button>
           </div>
         </div>
 
@@ -566,8 +575,10 @@ function Dashboard({ token }) {
               )
             })()}
           </div>
-        ) : (
+        ) : view==='calendario' ? (
           <Calendario token={token} completadas={completadas} refresh={refreshCalendario} onEliminarReserva={eliminarReserva} eliminando={eliminando} />
+        ) : (
+          <Disponibilidad apiUrl={API_URL} token={token} refresh={refreshBloqueos} showToast={showToast} />
         )}
         {editCliente && (
           <div className="fixed inset-0 z-40 flex items-center justify-center p-6 bg-black/40 backdrop-blur-sm" onClick={()=>!guardandoCliente && setEditCliente(null)}>
